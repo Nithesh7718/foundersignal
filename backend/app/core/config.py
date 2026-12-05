@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = "mock"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "gpt-4o-mini"
+    GNANI_LLM_API_KEY: str = ""
+    GNANI_LLM_ENDPOINT: str = "https://api.vachana.ai/v1/chat/completions"
+    GNANI_LLM_MODEL: str = "evon-v3.5"
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-3.8-flash"
 
@@ -91,24 +94,35 @@ class Settings(BaseSettings):
 
         # Production Safeguards
         if self.is_production:
+            llm_provider = (self.LLM_PROVIDER or "").strip().lower()
             if self.MOCK_PROVIDERS:
                 raise ValueError("MOCK_PROVIDERS cannot be enabled in production mode.")
-            if self.LLM_PROVIDER.lower() == "mock":
+            if llm_provider == "mock":
                 raise ValueError("LLM_PROVIDER cannot be 'mock' in production mode.")
             if self.SECRET_KEY == "dev_secret_key_change_in_production_min_32_chars":
                 raise ValueError(
                     "SECRET_KEY must be changed from development default in production."
                 )
-            if not self.GNANI_PRISMA_API_KEY:
+            if not (self.GNANI_PRISMA_API_KEY or "").strip():
                 raise ValueError("GNANI_PRISMA_API_KEY is required in production.")
-            if not self.TIMBRE_API_KEY:
+            if not (self.TIMBRE_API_KEY or "").strip():
                 raise ValueError("TIMBRE_API_KEY is required in production.")
-            if self.LLM_PROVIDER.lower() == "gemini":
-                if not (self.GEMINI_API_KEY or self.LLM_API_KEY):
+            if llm_provider in ("gnani", "gnani_evon"):
+                if not (
+                    (self.GNANI_LLM_API_KEY or "").strip()
+                    or (self.GNANI_PRISMA_API_KEY or "").strip()
+                    or (self.LLM_API_KEY or "").strip()
+                ):
+                    raise ValueError(
+                        "GNANI_LLM_API_KEY, GNANI_PRISMA_API_KEY, or LLM_API_KEY is required "
+                        "in production when LLM_PROVIDER is 'gnani'."
+                    )
+            elif llm_provider == "gemini":
+                if not ((self.GEMINI_API_KEY or "").strip() or (self.LLM_API_KEY or "").strip()):
                     raise ValueError(
                         "GEMINI_API_KEY is required in production when LLM_PROVIDER is 'gemini'."
                     )
-            elif not self.LLM_API_KEY:
+            elif not (self.LLM_API_KEY or "").strip():
                 raise ValueError("LLM_API_KEY is required in production.")
 
         return self
