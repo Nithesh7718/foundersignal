@@ -7,11 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field
 class WorkspaceCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     slug: str | None = Field(None, min_length=2, max_length=100)
+    auto_extract_commitments: bool = True
 
 
 class WorkspaceUpdate(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=100)
     slug: str | None = Field(None, min_length=2, max_length=100)
+    auto_extract_commitments: bool | None = None
 
 
 class WorkspaceResponse(BaseModel):
@@ -20,6 +22,7 @@ class WorkspaceResponse(BaseModel):
     slug: str
     owner_id: uuid.UUID
     role: str = "owner"
+    auto_extract_commitments: bool = True
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

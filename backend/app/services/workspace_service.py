@@ -31,6 +31,7 @@ class WorkspaceService:
             name=ws_in.name.strip(),
             slug=candidate_slug,
             owner_id=user_id,
+            auto_extract_commitments=ws_in.auto_extract_commitments,
         )
         db.add(workspace)
         db.flush()
@@ -167,6 +168,8 @@ class WorkspaceService:
             if existing:
                 raise ConflictException("Workspace with this slug already exists.")
             ws.slug = candidate
+        if ws_in.auto_extract_commitments is not None:
+            ws.auto_extract_commitments = ws_in.auto_extract_commitments
 
         db.commit()
         db.refresh(ws)

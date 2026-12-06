@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     TIMBRE_ENDPOINT: str = "https://api.gnani.ai/timbre/v1/tts"
     # LLM Extraction Provider
     LLM_PROVIDER: str = "mock"
+    LLM_FALLBACK_PROVIDER: str = ""
     LLM_API_KEY: str = ""
     LLM_MODEL: str = "gpt-4o-mini"
     GNANI_LLM_API_KEY: str = ""

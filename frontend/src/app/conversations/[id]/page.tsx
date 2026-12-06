@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Calendar,
+  CheckCircle2,
   Clock,
   FileAudio,
   Loader2,
@@ -19,7 +20,8 @@ import { TranscriptionStatus } from "@/components/transcription-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { api, ConversationDetail } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ui/dialog";
+import { api, ConversationDetail, Project, WorkspaceMember } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
 export default function ConversationDetailPage() {
@@ -29,9 +31,26 @@ export default function ConversationDetailPage() {
   const { user, activeWorkspace, loading: authLoading } = useAuth();
 
   const [conversation, setConversation] = useState<ConversationDetail | null>(null);
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [seekRequest, setSeekRequest] = useState<{ seconds: number; nonce: number } | null>(null);
+  const [activeAudioTime, setActiveAudioTime] = useState<number | null>(null);
+  const [highlightedQuote, setHighlightedQuote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("t");
+    if (t) {
+      const secs = Number(t);
+      if (!Number.isNaN(secs) && secs >= 0) {
+        setSeekRequest({ seconds: secs, nonce: Date.now() });
+      }
+    }
+  }, []);
 
 
   const loadConversation = useCallback(async () => {
@@ -39,8 +58,14 @@ export default function ConversationDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.getConversation(activeWorkspace.id, conversationId);
+      const [data, memberList, projectList] = await Promise.all([
+        api.getConversation(activeWorkspace.id, conversationId),
+        api.listWorkspaceMembers(activeWorkspace.id).catch(() => [] as WorkspaceMember[]),
+        api.listProjects(activeWorkspace.id).catch(() => [] as Project[]),
+      ]);
       setConversation(data);
+      setMembers(memberList);
+      setProjects(projectList);
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message);
@@ -60,15 +85,13 @@ export default function ConversationDetailPage() {
     }
   }, [activeWorkspace, conversationId, authLoading, user, loadConversation]);
 
-  const handleDelete = async () => {
+  const handleConfirmDelete = async () => {
     if (!activeWorkspace || !conversationId) return;
-    if (!window.confirm("Are you sure you want to delete this conversation and its audio files?")) {
-      return;
-    }
 
     setDeleting(true);
     try {
       await api.deleteConversation(activeWorkspace.id, conversationId);
+      setConfirmDeleteOpen(false);
       router.push("/conversations");
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -79,6 +102,20 @@ export default function ConversationDetailPage() {
       setDeleting(false);
     }
   };
+
+  const handleSeekToTime = useCallback((seconds: number) => {
+    setSeekRequest({ seconds, nonce: Date.now() });
+  }, []);
+
+  const handleJumpToEvidence = useCallback(
+    (quote: string, timestampStart?: number | null) => {
+      setHighlightedQuote(quote);
+      if (timestampStart !== undefined && timestampStart !== null) {
+        setSeekRequest({ seconds: timestampStart, nonce: Date.now() });
+      }
+    },
+    []
+  );
 
   if (authLoading || (loading && !conversation)) {
     return (
@@ -152,7 +189,7 @@ export default function ConversationDetailPage() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={handleDelete}
+              onClick={() => setConfirmDeleteOpen(true)}
               disabled={deleting}
               className="h-8 text-xs text-destructive/80 hover:text-destructive hover:bg-destructive/10 gap-1.5"
               data-testid="delete-conversation-btn"
@@ -210,6 +247,35 @@ export default function ConversationDetailPage() {
         </div>
       </div>
 
+      {/* Evidence Pipeline Stepper */}
+      <nav aria-label="Evidence pipeline stages" className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {[
+          { label: "1. Audio Captured", done: Boolean(primaryAudioAsset) },
+          { label: "2. Transcript Ready", done: Boolean(latestTranscript) },
+          { label: "3. Signals Extracted", done: (conversation.commitments?.length || 0) > 0 },
+          {
+            label: "4. Founder Approved",
+            done: Boolean(
+              conversation.commitments?.some(
+                (c) => c.status === "confirmed" || c.status === "in_progress" || c.status === "completed"
+              )
+            ),
+          },
+        ].map((step) => (
+          <div
+            key={step.label}
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium ${
+              step.done
+                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
+                : "bg-muted/30 border-border text-muted-foreground"
+            }`}
+          >
+            <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${step.done ? "text-emerald-500" : "opacity-40"}`} />
+            <span className="truncate">{step.label}</span>
+          </div>
+        ))}
+      </nav>
+
       {/* Main Grid: Audio Playback & Transcription Pipeline */}
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left Column (1 col): Audio Player & Engine Status */}
@@ -220,6 +286,8 @@ export default function ConversationDetailPage() {
                 workspaceId={activeWorkspace!.id}
                 conversationId={conversation.id}
                 audioAsset={primaryAudioAsset}
+                seekRequest={seekRequest}
+                onTimeUpdateSeconds={setActiveAudioTime}
               />
 
               <TranscriptionStatus
@@ -246,7 +314,12 @@ export default function ConversationDetailPage() {
         {/* Right Column (2 cols): Transcript & Commitments Review */}
         <div className="space-y-6 lg:col-span-2">
           {latestTranscript && (
-            <TranscriptView transcript={latestTranscript} />
+            <TranscriptView
+              transcript={latestTranscript}
+              highlightedQuote={highlightedQuote}
+              activeTimeSeconds={activeAudioTime}
+              onSeekToTime={primaryAudioAsset ? handleSeekToTime : undefined}
+            />
           )}
 
           <CommitmentReview
@@ -255,10 +328,24 @@ export default function ConversationDetailPage() {
             commitments={conversation.commitments || []}
             hasTranscript={Boolean(latestTranscript)}
             userRole={activeWorkspace?.role}
+            members={members}
+            projects={projects}
             onRefresh={loadConversation}
+            onJumpToEvidence={handleJumpToEvidence}
           />
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={handleConfirmDelete}
+        title="Delete this conversation?"
+        description="This permanently deletes the conversation, attached audio recordings, transcripts, and extracted commitments."
+        confirmLabel="Delete Conversation"
+        destructive
+        loading={deleting}
+      />
     </div>
   );
 }

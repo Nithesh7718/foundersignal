@@ -8,7 +8,9 @@ from app.api.deps import get_current_user, get_current_workspace_context, get_db
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.commitment import (
+    BulkCommitmentReviewRequest,
     CommitmentCreate,
+    CommitmentHealthSummary,
     CommitmentResponse,
     CommitmentUpdate,
 )
@@ -26,20 +28,59 @@ def list_workspace_commitments(
     db: Annotated[Session, Depends(get_db)],
     status: str | None = Query(None, description="Optional status filter"),
     project_id: uuid.UUID | None = Query(None, description="Optional project filter"),
+    category: str | None = Query(None, description="Optional signal category filter"),
+    overdue_only: bool = Query(False, description="Only return overdue open commitments"),
     limit: int = Query(100, ge=1, le=500, description="Page limit"),
     offset: int = Query(0, ge=0, description="Page offset"),
 ) -> list[CommitmentResponse]:
-    """List commitments across workspace with optional status/project filter and pagination."""
+    """List commitments across workspace with optional filters and pagination."""
     workspace, _role = workspace_context
     commitments = CommitmentService.list_workspace_commitments(
         db=db,
         workspace_id=workspace.id,
         status=status,
         project_id=project_id,
+        category=category,
+        overdue_only=overdue_only,
         limit=limit,
         offset=offset,
     )
     return [CommitmentResponse.model_validate(c) for c in commitments]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/commitments/health",
+    response_model=CommitmentHealthSummary,
+)
+def get_workspace_commitment_health(
+    workspace_context: Annotated[tuple[Workspace, str], Depends(get_current_workspace_context)],
+    db: Annotated[Session, Depends(get_db)],
+) -> CommitmentHealthSummary:
+    """Return overdue, stale, blocker, and pending-review counts for the workspace."""
+    workspace, _role = workspace_context
+    return CommitmentService.get_commitment_health_summary(db=db, workspace_id=workspace.id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/commitments/bulk-review",
+    response_model=list[CommitmentResponse],
+)
+def bulk_review_commitments(
+    review_in: BulkCommitmentReviewRequest,
+    workspace_context: Annotated[tuple[Workspace, str], Depends(get_current_workspace_context)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[CommitmentResponse]:
+    """Batch-approve, reject, or reopen commitments (owner and admin only)."""
+    workspace, role = workspace_context
+    updated = CommitmentService.bulk_review_commitments(
+        db=db,
+        workspace_id=workspace.id,
+        review_in=review_in,
+        user_id=current_user.id,
+        role=role,
+    )
+    return [CommitmentResponse.model_validate(c) for c in updated]
 
 
 @router.get(

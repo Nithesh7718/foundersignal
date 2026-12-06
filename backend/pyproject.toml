@@ -60,6 +60,9 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "live: opt-in live external API integration tests (requires RUN_LIVE_TESTS=1)",
+]
 filterwarnings = [
     # Narrow filter for Starlette 1.10+ deprecation warning emitted via FastAPI TestClient
     "ignore:.*Using `httpx` with `starlette.testclient` is deprecated.*:starlette.exceptions.StarletteDeprecationWarning",

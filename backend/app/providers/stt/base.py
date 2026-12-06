@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 from abc import abstractmethod
@@ -10,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.exceptions import ExternalProviderException
 from app.providers.base import BaseProvider
+from app.providers.vachana_http import vachana_request_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -348,58 +348,21 @@ class GnaniPrismaSTTProvider(STTProvider):
         timeout: float = 35.0,
         max_retries: int = 3,
     ) -> httpx.Response:
-        """Execute HTTP request with exponential backoff on transient errors."""
-        last_error: Exception | None = None
-        for attempt in range(max_retries):
-            try:
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    response = await client.request(
-                        method=method,
-                        url=url,
-                        headers=headers,
-                        data=data,
-                        files=files,
-                        json=json_body,
-                    )
-
-                    # Transient server errors or rate limiting (429, 502, 503, 504) -> retry
-                    if response.status_code in {429, 502, 503, 504} and attempt < max_retries - 1:
-                        backoff = 0.5 * (2**attempt)
-                        logger.warning(
-                            "Gnani STT returned HTTP %s. Retrying in %.2fs (attempt %d/%d)",
-                            response.status_code,
-                            backoff,
-                            attempt + 1,
-                            max_retries,
-                        )
-                        await asyncio.sleep(backoff)
-                        continue
-
-                    return response
-            except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.ConnectError) as exc:
-                last_error = exc
-                if attempt < max_retries - 1:
-                    backoff = 0.5 * (2**attempt)
-                    logger.warning(
-                        "Gnani STT connection failed: %s. Retrying in %.2fs (attempt %d/%d)",
-                        exc,
-                        backoff,
-                        attempt + 1,
-                        max_retries,
-                    )
-                    await asyncio.sleep(backoff)
-                    continue
-
-        if last_error:
-            logger.error("Gnani Prisma STT request failed after retries: %s", last_error)
-            raise ExternalProviderException(
-                provider=self.provider_name,
-                message="Failed to connect to Gnani Prisma STT service after retries.",
-            ) from last_error
-
-        raise ExternalProviderException(
+        """Execute HTTP request with jittered exponential backoff on transient errors."""
+        return await vachana_request_with_retry(
             provider=self.provider_name,
-            message="Unexpected request execution failure.",
+            service_label="Gnani Prisma STT",
+            method=method,
+            url=url,
+            headers=headers,
+            data=data,
+            files=files,
+            json_body=json_body,
+            timeout=timeout,
+            max_retries=max_retries,
+            base_delay=0.5,
+            retry_statuses=frozenset({429, 502, 503, 504}),
+            raise_on_error_status=False,
         )
 
     async def transcribe_sync(

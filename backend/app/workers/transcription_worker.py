@@ -23,8 +23,11 @@ from app.core.exceptions import ConflictException, ExternalProviderException
 from app.core.storage.base import StorageAdapter
 from app.core.storage.local import LocalStorageAdapter
 from app.models.audio_asset import AudioAsset
+from app.models.transcript import Transcript
 from app.models.transcription_job import TranscriptionJob
+from app.models.workspace import Workspace
 from app.providers.stt.base import STTProvider, get_stt_provider
+from app.services.commitment_service import CommitmentService
 from app.services.transcription_job_service import TranscriptionJobService
 
 logger = logging.getLogger(__name__)
@@ -420,6 +423,7 @@ class TranscriptionWorker:
                 job.id,
                 transcript.id,
             )
+            await self._maybe_auto_extract_commitments(db, job, transcript)
         except ConflictException as exc:
             logger.warning(
                 "Worker %s lost lease on job %s after REST response received: %s. "
@@ -688,6 +692,7 @@ class TranscriptionWorker:
                 job.id,
                 transcript.id,
             )
+            await self._maybe_auto_extract_commitments(db, job, transcript)
         except ConflictException as exc:
             logger.warning(
                 "Worker %s lost lease on job %s during batch completion: %s. Aborting.",
@@ -696,6 +701,41 @@ class TranscriptionWorker:
                 exc,
             )
             return
+
+    async def _maybe_auto_extract_commitments(
+        self,
+        db: Session,
+        job: TranscriptionJob,
+        transcript: Transcript,
+    ) -> None:
+        """Automatically extract inferred commitments after STT if workspace enables it."""
+        if not transcript.raw_transcript or not transcript.raw_transcript.strip():
+            return
+        try:
+            auto_enabled = db.execute(
+                select(Workspace.auto_extract_commitments).where(
+                    Workspace.id == job.workspace_id
+                )
+            ).scalar_one_or_none()
+            if not auto_enabled:
+                return
+            extracted = await CommitmentService.extract_commitments_from_transcript(
+                db=db,
+                workspace_id=job.workspace_id,
+                conversation_id=job.conversation_id,
+                role="owner",
+            )
+            logger.info(
+                "Auto-extraction after STT completed for conversation %s: %d inferred signals",
+                job.conversation_id,
+                len(extracted),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Auto-extraction skipped/failed after STT for conversation %s: %s",
+                job.conversation_id,
+                exc,
+            )
 
     def _handle_polling_transient_error(
         self,

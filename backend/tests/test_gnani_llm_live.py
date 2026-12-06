@@ -5,19 +5,21 @@ import pytest
 from app.core.config import settings
 from app.providers.llm.base import GnaniLLMProvider
 
-# Only run live API test if a non-placeholder Gnani API key is configured
+# Only run live API test when explicitly opted in via RUN_LIVE_TESTS=1 and key is configured
 _GNANI_KEY = (
     settings.GNANI_LLM_API_KEY
     or os.environ.get("GNANI_LLM_API_KEY", "")
     or settings.GNANI_PRISMA_API_KEY
     or os.environ.get("GNANI_PRISMA_API_KEY", "")
 ).strip()
+RUN_LIVE = os.environ.get("RUN_LIVE_TESTS") == "1"
 HAS_LIVE_GNANI_KEY = bool(_GNANI_KEY and "your_" not in _GNANI_KEY)
 
 
+@pytest.mark.live
 @pytest.mark.skipif(
-    not HAS_LIVE_GNANI_KEY,
-    reason="Live GNANI_LLM_API_KEY / GNANI_PRISMA_API_KEY not configured in environment",
+    not (RUN_LIVE and HAS_LIVE_GNANI_KEY),
+    reason="Opt-in live test: set RUN_LIVE_TESTS=1 with a valid Gnani API key",
 )
 @pytest.mark.asyncio
 async def test_live_gnani_evon_structured_commitment_extraction() -> None:

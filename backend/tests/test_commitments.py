@@ -987,3 +987,126 @@ def test_list_workspace_commitments_endpoint(client: TestClient) -> None:
     items_inferred = res_inferred.json()
     assert len(items_inferred) == 1
     assert items_inferred[0]["title"] == "Deliver API v2 Spec"
+
+
+@pytest.mark.asyncio
+async def test_extract_commitments_populates_segment_timestamps_and_explicit_iso_due_date(
+    client: TestClient,
+) -> None:
+    """Verify extraction resolves timestamps, speaker, unique member assignee, and ISO due_date."""
+    from datetime import UTC, datetime
+
+    email = f"priya_{uuid.uuid4().hex[:8]}@foundersignal.ai"
+    reg_res = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "SecurePassword123!", "full_name": "Priya Sharma"},
+    )
+    assert reg_res.status_code == 201
+    token = reg_res.json()["access_token"]
+    ws_res = client.get("/api/v1/workspaces", headers={"Authorization": f"Bearer {token}"})
+    ws_id_str = ws_res.json()[0]["id"]
+    ws_id = uuid.UUID(ws_id_str)
+
+    conv_res = client.post(
+        f"/api/v1/workspaces/{ws_id}/conversations",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"title": "Timestamped Delivery Sync", "conversation_type": "meeting"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = uuid.UUID(conv_res.json()["id"])
+
+    raw_text = (
+        "Priya Sharma: I will publish the customer onboarding playbook.\n"
+        "Guest: We will explore a new theme later."
+    )
+    with SessionLocal() as db:
+        transcript = Transcript(
+            workspace_id=ws_id,
+            conversation_id=conv_id,
+            provider="gnani_prisma",
+            raw_transcript=raw_text,
+            status="completed",
+            metadata_payload={
+                "total_duration": 25.0,
+                "segments": [
+                    {
+                        "start_time": 4.2,
+                        "end_time": 11.8,
+                        "speaker": "Priya Sharma",
+                        "text": "I will publish the customer onboarding playbook.",
+                    },
+                    {
+                        "start_time": 12.0,
+                        "end_time": 18.5,
+                        "speaker": "Guest",
+                        "text": "We will explore a new theme later.",
+                    },
+                ],
+            },
+        )
+        db.add(transcript)
+        db.commit()
+
+        class TimestampProvider(LLMProvider):
+            @property
+            def provider_name(self) -> str:
+                return "gnani"
+
+            @property
+            def is_mock(self) -> bool:
+                return False
+
+            async def extract_signals(self, transcript_text: str, context=None) -> ExtractionResult:
+                return ExtractionResult(
+                    provider="gnani",
+                    is_mock=False,
+                    model_name="evon-v3.5",
+                    signals=[
+                        ExtractedSignal(
+                            category="commitment",
+                            statement="Publish customer onboarding playbook",
+                            certainty="confirmed_fact",
+                            confidence=0.94,
+                            source_quote="I will publish the customer onboarding playbook.",
+                            source_speaker=None,
+                            owner="Priya",
+                            deadline="2026-12-20",
+                            item_type="commitment",
+                        ),
+                        ExtractedSignal(
+                            category="commitment",
+                            statement="Explore new theme",
+                            certainty="inferred",
+                            confidence=0.65,
+                            source_quote="We will explore a new theme later.",
+                            source_speaker="Guest",
+                            owner="Unknown Person",
+                            deadline="next month",
+                            item_type="commitment",
+                        ),
+                    ],
+                    metadata={"usage": {"total_tokens": 140}},
+                )
+
+        results = await CommitmentService.extract_commitments_from_transcript(
+            db=db,
+            workspace_id=ws_id,
+            conversation_id=conv_id,
+            llm_provider=TimestampProvider(),
+            role="owner",
+        )
+
+        assert len(results) == 2
+        first, second = results[0], results[1]
+
+        assert first.timestamp_start == 4.2
+        assert first.timestamp_end == 11.8
+        assert first.speaker == "Priya Sharma"
+        assert first.assignee_id is not None
+        assert first.due_date == datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+
+        assert second.timestamp_start == 12.0
+        assert second.timestamp_end == 18.5
+        assert second.speaker == "Guest"
+        assert second.assignee_id is None
+        assert second.due_date is None

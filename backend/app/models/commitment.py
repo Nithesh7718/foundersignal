@@ -52,6 +52,26 @@ class Commitment(Base, TimestampMixin):
         default=None,
         nullable=True,
     )
+    # Signal provenance classification ('commitment', 'decision', 'blocker', 'progress')
+    signal_category: Mapped[str] = mapped_column(
+        String(50),
+        default="commitment",
+        server_default="commitment",
+        index=True,
+        nullable=False,
+    )
+    # Epistemic certainty ('confirmed_fact', 'inferred', 'unknown')
+    certainty: Mapped[str] = mapped_column(
+        String(50),
+        default="inferred",
+        server_default="inferred",
+        nullable=False,
+    )
+    # Raw deadline text extracted from transcript (e.g. 'Thursday at 5 PM') before normalization
+    extracted_deadline_text: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+    )
     # Evidence fields
     source_quote: Mapped[str] = mapped_column(
         Text,

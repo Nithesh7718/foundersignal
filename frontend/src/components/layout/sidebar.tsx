@@ -54,10 +54,15 @@ export function SidebarContent({ onClose }: { onClose?: () => void }) {
     }
 
     fetchPendingCount();
+    const handleRefreshEvent = () => {
+      fetchPendingCount();
+    };
+    window.addEventListener("foundersignal:commitments-updated", handleRefreshEvent);
     return () => {
       isMounted = false;
+      window.removeEventListener("foundersignal:commitments-updated", handleRefreshEvent);
     };
-  }, [user, activeWorkspace]);
+  }, [user, activeWorkspace, pathname]);
 
   const navItems: NavItem[] = [
     { name: "Dashboard", href: "/", icon: LayoutDashboard },
@@ -154,12 +159,12 @@ export function SidebarContent({ onClose }: { onClose?: () => void }) {
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
           </span>
           <span className="text-xs font-semibold text-foreground">
-            Phase 2A: Voice-to-Commitment
+            Voice-to-Commitment Engine
           </span>
         </div>
         <p className="text-[11px] text-muted-foreground leading-relaxed flex items-center gap-1.5">
           <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
-          Evidence-backed audio intake & tenant isolation ready.
+          Gnani STT + Evon LLM &amp; tenant isolation active.
         </p>
       </div>
     </div>

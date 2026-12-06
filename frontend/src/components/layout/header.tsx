@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   LogOut,
   Menu,
+  Moon,
   RefreshCw,
+  Sun,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +23,23 @@ interface HeaderProps {
 export function Header({ onOpenMobileMenu }: HeaderProps) {
   const { user, workspaces, activeWorkspace, setActiveWorkspace, logout } = useAuth();
   const [apiStatus, setApiStatus] = useState<"checking" | "connected" | "disconnected">("checking");
+  const [isDark, setIsDark] = useState(false);
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains("dark"));
+  }, []);
+
+  const toggleTheme = () => {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    document.documentElement.classList.toggle("dark", nextDark);
+    try {
+      localStorage.setItem("foundersignal-theme", nextDark ? "dark" : "light");
+    } catch {
+      // Ignore storage failures
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -135,6 +153,19 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
             </Badge>
           )}
         </div>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={toggleTheme}
+          aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+          title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+          data-testid="theme-toggle-btn"
+          className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+        >
+          {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </Button>
 
         <div className="h-8 w-px bg-border mx-0.5" />
 

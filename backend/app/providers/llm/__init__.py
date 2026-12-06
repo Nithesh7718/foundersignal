@@ -1,6 +1,8 @@
 from app.providers.llm.base import (
+    BaseCandidateSignal,
     ExtractedSignal,
     ExtractionResult,
+    FallbackLLMProvider,
     GeminiCandidateSignal,
     GeminiExtractionResponse,
     GeminiLLMProvider,
@@ -9,12 +11,15 @@ from app.providers.llm.base import (
     GnaniLLMProvider,
     LLMProvider,
     MockLLMProvider,
+    chunk_transcript,
     get_llm_provider,
 )
 
 __all__ = [
+    "BaseCandidateSignal",
     "ExtractedSignal",
     "ExtractionResult",
+    "FallbackLLMProvider",
     "GeminiCandidateSignal",
     "GeminiExtractionResponse",
     "GeminiLLMProvider",
@@ -23,5 +28,6 @@ __all__ = [
     "GnaniLLMProvider",
     "LLMProvider",
     "MockLLMProvider",
+    "chunk_transcript",
     "get_llm_provider",
 ]

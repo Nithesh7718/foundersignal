@@ -33,6 +33,7 @@ export default function SettingsPage() {
   // Workspace details state
   const [workspaceName, setWorkspaceName] = useState("");
   const [workspaceSlug, setWorkspaceSlug] = useState("");
+  const [autoExtractCommitments, setAutoExtractCommitments] = useState(true);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [healthStatus, setHealthStatus] = useState<HealthStatus | null>(null);
 
@@ -55,6 +56,7 @@ export default function SettingsPage() {
 
     setWorkspaceName(activeWorkspace.name);
     setWorkspaceSlug(activeWorkspace.slug);
+    setAutoExtractCommitments(activeWorkspace.auto_extract_commitments ?? true);
 
     try {
       const [membersData, healthData] = await Promise.all([
@@ -104,6 +106,7 @@ export default function SettingsPage() {
       const updated = await api.updateWorkspace(activeWorkspace.id, {
         name: workspaceName.trim(),
         slug: workspaceSlug.trim().toLowerCase(),
+        auto_extract_commitments: autoExtractCommitments,
       });
 
       setActiveWorkspace(updated);
@@ -274,6 +277,26 @@ export default function SettingsPage() {
                   <p className="text-[11px] text-muted-foreground">
                     Unique identifier used in URLs and tenant isolation policies.
                   </p>
+                </div>
+
+                <div className="flex items-start justify-between gap-3 rounded-lg border bg-muted/20 p-3">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="ws-auto-extract" className="text-sm font-medium">
+                      Auto-extract commitments after transcription
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Automatically extract inferred commitments when Gnani STT finishes. Extracted items still require founder approval.
+                    </p>
+                  </div>
+                  <input
+                    id="ws-auto-extract"
+                    type="checkbox"
+                    checked={autoExtractCommitments}
+                    onChange={(e) => setAutoExtractCommitments(e.target.checked)}
+                    disabled={!isOwnerOrAdmin || savingWorkspace}
+                    data-testid="workspace-auto-extract-toggle"
+                    className="h-4 w-4 mt-1 rounded border-input accent-primary cursor-pointer"
+                  />
                 </div>
 
                 {/* Read-Only Technical Metadata */}

@@ -20,12 +20,16 @@ interface AudioPlayerProps {
   workspaceId: string;
   conversationId: string;
   audioAsset: AudioAsset;
+  seekRequest?: { seconds: number; nonce: number } | null;
+  onTimeUpdateSeconds?: (seconds: number) => void;
 }
 
 export function AudioPlayer({
   workspaceId,
   conversationId,
   audioAsset,
+  seekRequest,
+  onTimeUpdateSeconds,
 }: AudioPlayerProps) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,6 +44,17 @@ export function AudioPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (!seekRequest || !audioRef.current) return;
+    const target = Math.max(0, seekRequest.seconds);
+    audioRef.current.currentTime = target;
+    setCurrentTime(target);
+    onTimeUpdateSeconds?.(target);
+    audioRef.current.play().catch(() => {
+      // Autoplay might be blocked if not triggered by direct click; seek still succeeded
+    });
+  }, [seekRequest, onTimeUpdateSeconds]);
 
   useEffect(() => {
     let active = true;
@@ -90,7 +105,9 @@ export function AudioPlayer({
 
   const handleTimeUpdate = () => {
     if (!audioRef.current) return;
-    setCurrentTime(audioRef.current.currentTime);
+    const t = audioRef.current.currentTime;
+    setCurrentTime(t);
+    onTimeUpdateSeconds?.(t);
   };
 
   const handleLoadedMetadata = () => {

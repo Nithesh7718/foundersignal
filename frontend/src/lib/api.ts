@@ -12,6 +12,7 @@ export interface Workspace {
   slug: string;
   owner_id: string;
   role: string;
+  auto_extract_commitments?: boolean;
   created_at: string;
 }
 
@@ -35,17 +36,67 @@ export interface Commitment {
   description?: string;
   status: string;
   confidence_score?: number | null;
+  signal_category?: string;
+  certainty?: string;
+  extracted_deadline_text?: string | null;
   source_quote: string;
   speaker?: string;
   timestamp_start?: number;
   timestamp_end?: number;
-  assignee_id?: string;
+  assignee_id?: string | null;
   project_id?: string | null;
-  due_date?: string;
+  due_date?: string | null;
   evidence_hash?: string | null;
   reviewed_by_id?: string | null;
   reviewed_at?: string | null;
   created_at: string;
+}
+
+export interface CommitmentHealthSummary {
+  overdue_count: number;
+  stale_count: number;
+  pending_review_count: number;
+  blocker_count: number;
+  total_open_count: number;
+}
+
+export interface BriefingCommitmentItem {
+  id: string;
+  conversation_id: string;
+  conversation_title: string;
+  title: string;
+  status: string;
+  signal_category: string;
+  extracted_deadline_text?: string | null;
+  due_date?: string | null;
+  speaker?: string | null;
+  source_quote: string;
+}
+
+export interface RecurringCommitmentThread {
+  topic_key: string;
+  conversation_count: number;
+  items: BriefingCommitmentItem[];
+}
+
+export interface BriefingResponse {
+  workspace_id: string;
+  generated_at: string;
+  health: CommitmentHealthSummary;
+  pending_review: BriefingCommitmentItem[];
+  overdue: BriefingCommitmentItem[];
+  blockers: BriefingCommitmentItem[];
+  recurring_threads: RecurringCommitmentThread[];
+  briefing_text: string;
+}
+
+export interface TranscriptSegmentItem {
+  start_time: number;
+  end_time: number;
+  speaker?: string | null;
+  text: string;
+  confidence?: number | null;
+  language_detected?: string | null;
 }
 
 export interface Transcript {
@@ -59,6 +110,10 @@ export interface Transcript {
   raw_transcript: string;
   status: string;
   confidence?: number;
+  metadata_payload?: {
+    total_duration?: number;
+    segments?: TranscriptSegmentItem[];
+  } | null;
   created_at: string;
 }
 
@@ -119,9 +174,17 @@ export interface CommitmentUpdateInput {
   title?: string;
   description?: string;
   status?: string;
-  due_date?: string;
-  assignee_id?: string;
+  signal_category?: string;
+  due_date?: string | null;
+  assignee_id?: string | null;
   project_id?: string | null;
+}
+
+export interface BulkCommitmentReviewInput {
+  commitment_ids: string[];
+  status: "confirmed" | "rejected" | "inferred";
+  project_id?: string | null;
+  assignee_id?: string | null;
 }
 
 export interface WorkspaceMember {
@@ -477,7 +540,7 @@ export const api = {
 
   async updateWorkspace(
     workspaceId: string,
-    data: { name?: string; slug?: string }
+    data: { name?: string; slug?: string; auto_extract_commitments?: boolean }
   ): Promise<Workspace> {
     return request<Workspace>(`/workspaces/${workspaceId}`, {
       method: "PATCH",
@@ -549,17 +612,69 @@ export const api = {
     status?: string,
     projectId?: string,
     limit?: number,
-    offset?: number
+    offset?: number,
+    category?: string,
+    overdueOnly?: boolean
   ): Promise<Commitment[]> {
     const params = new URLSearchParams();
     if (status) params.append("status", status);
     if (projectId) params.append("project_id", projectId);
     if (limit !== undefined) params.append("limit", String(limit));
     if (offset !== undefined) params.append("offset", String(offset));
+    if (category) params.append("category", category);
+    if (overdueOnly) params.append("overdue_only", "true");
     const query = params.toString() ? `?${params.toString()}` : "";
     return request<Commitment[]>(
       `/workspaces/${workspaceId}/commitments${query}`
     );
+  },
+
+  async getCommitmentHealth(
+    workspaceId: string
+  ): Promise<CommitmentHealthSummary> {
+    return request<CommitmentHealthSummary>(
+      `/workspaces/${workspaceId}/commitments/health`
+    );
+  },
+
+  async bulkReviewCommitments(
+    workspaceId: string,
+    data: BulkCommitmentReviewInput
+  ): Promise<Commitment[]> {
+    return request<Commitment[]>(
+      `/workspaces/${workspaceId}/commitments/bulk-review`,
+      {
+        method: "POST",
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  // Founder Briefing
+  async getBriefing(workspaceId: string): Promise<BriefingResponse> {
+    return request<BriefingResponse>(`/workspaces/${workspaceId}/briefing`);
+  },
+
+  async getBriefingAudioBlob(
+    workspaceId: string,
+    voiceId = "default"
+  ): Promise<Blob> {
+    const token = getStoredToken();
+    const headers: HeadersInit = {};
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    const response = await fetch(
+      `${API_BASE_URL}/api/v1/workspaces/${workspaceId}/briefing/audio?voice_id=${encodeURIComponent(voiceId)}`,
+      {
+        method: "POST",
+        headers,
+      }
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to synthesize briefing audio: HTTP ${response.status}`);
+    }
+    return response.blob();
   },
 
   async listCommitments(

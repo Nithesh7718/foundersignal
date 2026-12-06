@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ModalDialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Activity,
@@ -35,7 +36,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, Commitment, Conversation } from "@/lib/api";
+import { api, BriefingResponse, Commitment, Conversation } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { AudioRecorder } from "@/components/audio-recorder";
 
@@ -45,6 +46,9 @@ export default function FounderOperatingCockpit() {
   // Dynamic Workspace Data State
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [commitments, setCommitments] = useState<Commitment[]>([]);
+  const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
+  const [briefingAudioUrl, setBriefingAudioUrl] = useState<string | null>(null);
+  const [loadingBriefingAudio, setLoadingBriefingAudio] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
@@ -58,6 +62,7 @@ export default function FounderOperatingCockpit() {
   const [commitmentStatusFilter, setCommitmentStatusFilter] = useState<
     "all" | "inferred" | "confirmed" | "in_progress" | "completed"
   >("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
 
   // Inline Review Feedback State
   const [updatingCommitmentId, setUpdatingCommitmentId] = useState<string | null>(null);
@@ -85,13 +90,15 @@ export default function FounderOperatingCockpit() {
       setError(null);
 
       try {
-        const [convList, commList] = await Promise.all([
+        const [convList, commList, briefingData] = await Promise.all([
           api.listConversations(activeWorkspace.id).catch(() => [] as Conversation[]),
           api.listWorkspaceCommitments(activeWorkspace.id).catch(() => [] as Commitment[]),
+          api.getBriefing(activeWorkspace.id).catch(() => null),
         ]);
 
         setConversations(convList);
         setCommitments(commList);
+        setBriefing(briefingData);
         setLastRefreshedAt(new Date());
       } catch (err: unknown) {
         if (err instanceof Error) {
@@ -164,13 +171,32 @@ export default function FounderOperatingCockpit() {
     return commitments.filter((comm) => {
       const matchesStatus =
         commitmentStatusFilter === "all" || comm.status === commitmentStatusFilter;
+      const cat = comm.signal_category || "commitment";
+      const matchesCategory = categoryFilter === "all" || cat === categoryFilter;
       const matchesSearch =
         comm.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         comm.source_quote.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (comm.speaker && comm.speaker.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesStatus && matchesSearch;
+      return matchesStatus && matchesCategory && matchesSearch;
     });
-  }, [commitments, commitmentStatusFilter, searchQuery]);
+  }, [commitments, commitmentStatusFilter, categoryFilter, searchQuery]);
+
+  const handlePlayBriefingAudio = async () => {
+    if (!activeWorkspace) return;
+    setLoadingBriefingAudio(true);
+    setError(null);
+    try {
+      const blob = await api.getBriefingAudioBlob(activeWorkspace.id);
+      if (briefingAudioUrl) {
+        URL.revokeObjectURL(briefingAudioUrl);
+      }
+      setBriefingAudioUrl(URL.createObjectURL(blob));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to synthesize briefing audio.");
+    } finally {
+      setLoadingBriefingAudio(false);
+    }
+  };
 
   // Handle Dynamic Status Updates for Commitments
   const handleUpdateCommitmentStatus = async (commitmentId: string, newStatus: string) => {
@@ -195,6 +221,9 @@ export default function FounderOperatingCockpit() {
       setCommitments((prev) =>
         prev.map((c) => (c.id === commitmentId ? { ...c, status: updated.status } : c))
       );
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("foundersignal:commitments-updated"));
+      }
 
       const statusLabels: Record<string, string> = {
         confirmed: "Approved commitment",
@@ -353,71 +382,63 @@ export default function FounderOperatingCockpit() {
         )}
       </section>
 
-      {/* Quick Record Modal */}
-      {isQuickRecordOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-card w-full max-w-lg rounded-2xl border shadow-xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b">
-              <div className="flex items-center gap-2">
-                <div className="h-8 w-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                  <Mic className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-base">Quick Voice Capture</h3>
-                  <p className="text-xs text-muted-foreground">Record instantly to your workspace</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsQuickRecordOpen(false)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">Note Title</label>
-                <Input
-                  value={quickRecordTitle}
-                  onChange={(e) => setQuickRecordTitle(e.target.value)}
-                  placeholder="e.g. Daily Standup or Founder Memo"
-                  className="text-sm"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">Type</label>
-                <select
-                  value={quickRecordType}
-                  onChange={(e) => setQuickRecordType(e.target.value)}
-                  className="w-full text-xs rounded-md border bg-background px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="voice_note">Voice Note</option>
-                  <option value="meeting">Team Meeting</option>
-                  <option value="client_call">Client Call</option>
-                  <option value="interview">Interview</option>
-                </select>
-              </div>
-
-              <div className="pt-2">
-                <AudioRecorder
-                  onRecordingComplete={handleQuickRecordingComplete}
-                  onRecordingDiscard={() => setIsQuickRecordOpen(false)}
-                  disabled={isUploadingQuickRecord}
-                />
-              </div>
-
-              {isUploadingQuickRecord && (
-                <div className="flex items-center justify-center gap-2 text-xs text-primary font-medium py-2">
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                  <span>Creating conversation & uploading audio...</span>
-                </div>
-              )}
-            </div>
+      {/* Quick Record Modal (Native Accessible <dialog>) */}
+      <ModalDialog
+        open={isQuickRecordOpen}
+        onClose={() => setIsQuickRecordOpen(false)}
+        title="Quick Voice Capture"
+        description="Record instantly to your workspace"
+        icon={<Mic className="h-4 w-4" />}
+        closeOnBackdropClick={!isUploadingQuickRecord}
+      >
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <label htmlFor="quick-record-title" className="text-xs font-medium text-foreground">
+              Note Title
+            </label>
+            <Input
+              id="quick-record-title"
+              value={quickRecordTitle}
+              onChange={(e) => setQuickRecordTitle(e.target.value)}
+              placeholder="e.g. Daily Standup or Founder Memo"
+              className="text-sm"
+              autoFocus
+            />
           </div>
+
+          <div className="space-y-1">
+            <label htmlFor="quick-record-type" className="text-xs font-medium text-foreground">
+              Type
+            </label>
+            <select
+              id="quick-record-type"
+              value={quickRecordType}
+              onChange={(e) => setQuickRecordType(e.target.value)}
+              className="w-full text-xs rounded-md border bg-background px-3 py-2 text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="voice_note">Voice Note</option>
+              <option value="meeting">Team Meeting</option>
+              <option value="client_call">Client Call</option>
+              <option value="interview">Interview</option>
+            </select>
+          </div>
+
+          <div className="pt-2">
+            <AudioRecorder
+              onRecordingComplete={handleQuickRecordingComplete}
+              onRecordingDiscard={() => setIsQuickRecordOpen(false)}
+              disabled={isUploadingQuickRecord}
+            />
+          </div>
+
+          {isUploadingQuickRecord && (
+            <div className="flex items-center justify-center gap-2 text-xs text-primary font-medium py-2">
+              <RefreshCw className="h-4 w-4 animate-spin" />
+              <span>Creating conversation &amp; uploading audio...</span>
+            </div>
+          )}
         </div>
-      )}
+      </ModalDialog>
 
       {/* Dynamic Overview KPI Cards */}
       <section aria-label="Operating Key Performance Indicators">
@@ -538,6 +559,75 @@ export default function FounderOperatingCockpit() {
       {/* Authenticated Dynamic Workspace Cockpit */}
       {user && activeWorkspace ? (
         <div className="space-y-8">
+          {/* Founder Operating Digest & Cross-Meeting Intelligence */}
+          {briefing && (
+            <Card className="border bg-card/90 shadow-sm" data-testid="founder-briefing-card">
+              <CardHeader className="pb-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-primary" />
+                    <CardTitle className="text-base">Founder Operating Digest</CardTitle>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={briefing.health.overdue_count > 0 ? "destructive" : "outline"} className="text-[11px]">
+                      {briefing.health.overdue_count} Overdue
+                    </Badge>
+                    <Badge variant={briefing.health.blocker_count > 0 ? "warning" : "outline"} className="text-[11px]">
+                      {briefing.health.blocker_count} Blockers
+                    </Badge>
+                    <Badge variant="outline" className="text-[11px]">
+                      {briefing.health.stale_count} Stale (&gt;7d)
+                    </Badge>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handlePlayBriefingAudio}
+                      disabled={loadingBriefingAudio}
+                      className="h-7 text-xs gap-1.5"
+                      data-testid="play-briefing-audio-btn"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" />
+                      {loadingBriefingAudio ? "Synthesizing..." : "Listen to Digest"}
+                    </Button>
+                  </div>
+                </div>
+                <CardDescription className="text-xs leading-relaxed pt-1">
+                  {briefing.briefing_text}
+                </CardDescription>
+              </CardHeader>
+              {(briefing.recurring_threads.length > 0 || briefingAudioUrl) && (
+                <CardContent className="pt-0 space-y-3">
+                  {briefingAudioUrl && (
+                    <audio controls autoPlay src={briefingAudioUrl} className="w-full h-9" />
+                  )}
+                  {briefing.recurring_threads.length > 0 && (
+                    <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Recurring Cross-Meeting Threads
+                      </span>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {briefing.recurring_threads.slice(0, 4).map((thread) => (
+                          <div
+                            key={thread.topic_key}
+                            className="text-xs rounded-md bg-background border px-2.5 py-2 flex items-center justify-between gap-2"
+                          >
+                            <span className="font-medium text-foreground truncate">
+                              {thread.items[0]?.title || thread.topic_key}
+                            </span>
+                            <Badge variant="secondary" className="text-[10px] shrink-0">
+                              {thread.conversation_count} meetings
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              )}
+            </Card>
+          )}
+
           {/* Dynamic Section 1: Pending Founder Approvals & Commitments Review */}
           <section
             id="approvals-section"
@@ -557,29 +647,47 @@ export default function FounderOperatingCockpit() {
                 </p>
               </div>
 
-              {/* Status Filter Tabs */}
-              <div className="flex flex-wrap items-center gap-1.5 bg-muted/60 p-1 rounded-lg text-xs">
-                {(
-                  [
-                    { key: "all", label: `All (${commitments.length})` },
-                    { key: "inferred", label: `Needs Review (${metrics.inferredCount})` },
-                    { key: "confirmed", label: `Confirmed (${metrics.confirmedCount})` },
-                    { key: "in_progress", label: `In Progress (${metrics.inProgressCount})` },
-                    { key: "completed", label: `Done (${metrics.completedCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.key}
-                    onClick={() => setCommitmentStatusFilter(tab.key)}
-                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                      commitmentStatusFilter === tab.key
-                        ? "bg-background text-foreground shadow-sm font-semibold"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              {/* Status & Category Filter Tabs */}
+              <div className="flex flex-col sm:items-end gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 bg-muted/60 p-1 rounded-lg text-xs">
+                  {(
+                    [
+                      { key: "all", label: `All (${commitments.length})` },
+                      { key: "inferred", label: `Needs Review (${metrics.inferredCount})` },
+                      { key: "confirmed", label: `Confirmed (${metrics.confirmedCount})` },
+                      { key: "in_progress", label: `In Progress (${metrics.inProgressCount})` },
+                      { key: "completed", label: `Done (${metrics.completedCount})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      onClick={() => setCommitmentStatusFilter(tab.key)}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                        commitmentStatusFilter === tab.key
+                          ? "bg-background text-foreground shadow-sm font-semibold"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {(["all", "commitment", "decision", "blocker", "progress"] as const).map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`px-2 py-0.5 rounded-full text-[11px] capitalize border transition-colors ${
+                        categoryFilter === cat
+                          ? "bg-primary/10 text-primary border-primary/30 font-semibold"
+                          : "bg-transparent text-muted-foreground border-transparent hover:bg-muted"
+                      }`}
+                    >
+                      {cat === "all" ? "All types" : cat}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -637,6 +745,29 @@ export default function FounderOperatingCockpit() {
                               >
                                 {comm.status.replace("_", " ")}
                               </Badge>
+
+                              {comm.signal_category && (
+                                <Badge
+                                  variant={comm.signal_category === "blocker" ? "destructive" : "outline"}
+                                  className="text-[10px] capitalize"
+                                >
+                                  {comm.signal_category}
+                                </Badge>
+                              )}
+
+                              {comm.due_date &&
+                                new Date(comm.due_date) < new Date() &&
+                                (comm.status === "confirmed" || comm.status === "in_progress") && (
+                                  <Badge variant="destructive" className="text-[10px]">
+                                    Overdue
+                                  </Badge>
+                                )}
+
+                              {!comm.due_date && comm.extracted_deadline_text && (
+                                <Badge variant="outline" className="text-[10px] text-amber-600 dark:text-amber-400">
+                                  Due: {comm.extracted_deadline_text}
+                                </Badge>
+                              )}
 
                               {confidencePct !== null && (
                                 <span
@@ -741,11 +872,22 @@ export default function FounderOperatingCockpit() {
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
-                          <span className="flex items-center gap-1.5">
-                            <Clock className="h-3 w-3" />
-                            Created {new Date(comm.created_at).toLocaleDateString()}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1">
+                          <div className="flex items-center gap-3">
+                            <span className="flex items-center gap-1.5">
+                              <Clock className="h-3 w-3" />
+                              Created {new Date(comm.created_at).toLocaleDateString()}
+                            </span>
+                            {comm.timestamp_start !== undefined && comm.timestamp_start !== null && (
+                              <Link
+                                href={`/conversations/${comm.conversation_id}?t=${Math.floor(comm.timestamp_start)}`}
+                                className="inline-flex items-center gap-1 font-mono px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20"
+                              >
+                                {Math.floor(comm.timestamp_start / 60)}:
+                                {String(Math.floor(comm.timestamp_start % 60)).padStart(2, "0")}
+                              </Link>
+                            )}
+                          </div>
 
                           <Link
                             href={`/conversations/${comm.conversation_id}`}

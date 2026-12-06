@@ -32,6 +32,7 @@ def list_workspaces(
             slug=ws.slug,
             owner_id=ws.owner_id,
             role=role,
+            auto_extract_commitments=ws.auto_extract_commitments,
             created_at=ws.created_at,
         )
         for ws, role in workspaces_with_role
@@ -52,6 +53,7 @@ def create_workspace(
         slug=ws.slug,
         owner_id=ws.owner_id,
         role="owner",
+        auto_extract_commitments=ws.auto_extract_commitments,
         created_at=ws.created_at,
     )
 
@@ -70,6 +72,7 @@ def get_workspace(
         slug=ws.slug,
         owner_id=ws.owner_id,
         role=role,
+        auto_extract_commitments=ws.auto_extract_commitments,
         created_at=ws.created_at,
     )
 
@@ -95,6 +98,7 @@ def update_workspace(
         slug=updated.slug,
         owner_id=updated.owner_id,
         role=role,
+        auto_extract_commitments=updated.auto_extract_commitments,
         created_at=updated.created_at,
     )
 

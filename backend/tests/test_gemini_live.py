@@ -6,11 +6,16 @@ from app.core.config import settings
 from app.core.exceptions import ExternalProviderException
 from app.providers.llm.base import GeminiLLMProvider
 
-# Only run live API test if GEMINI_API_KEY is present in environment
+# Only run live API test when explicitly opted in via RUN_LIVE_TESTS=1 and GEMINI_API_KEY is set
+RUN_LIVE = os.environ.get("RUN_LIVE_TESTS") == "1"
 HAS_LIVE_KEY = bool(settings.GEMINI_API_KEY or os.environ.get("GEMINI_API_KEY"))
 
 
-@pytest.mark.skipif(not HAS_LIVE_KEY, reason="Live GEMINI_API_KEY not configured in environment")
+@pytest.mark.live
+@pytest.mark.skipif(
+    not (RUN_LIVE and HAS_LIVE_KEY),
+    reason="Opt-in live test: set RUN_LIVE_TESTS=1 with GEMINI_API_KEY configured",
+)
 @pytest.mark.asyncio
 async def test_live_gemini_structured_commitment_extraction() -> None:
     """Separately identified LIVE integration test with Google Gemini API.
